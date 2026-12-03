@@ -1,78 +1,110 @@
-/* Microchip Technology Inc. and its subsidiaries.  You may use this software 
- * and any derivatives exclusively with Microchip products. 
- * 
- * THIS SOFTWARE IS SUPPLIED BY MICROCHIP "AS IS".  NO WARRANTIES, WHETHER 
- * EXPRESS, IMPLIED OR STATUTORY, APPLY TO THIS SOFTWARE, INCLUDING ANY IMPLIED 
- * WARRANTIES OF NON-INFRINGEMENT, MERCHANTABILITY, AND FITNESS FOR A 
- * PARTICULAR PURPOSE, OR ITS INTERACTION WITH MICROCHIP PRODUCTS, COMBINATION 
- * WITH ANY OTHER PRODUCTS, OR USE IN ANY APPLICATION. 
- *
- * IN NO EVENT WILL MICROCHIP BE LIABLE FOR ANY INDIRECT, SPECIAL, PUNITIVE, 
- * INCIDENTAL OR CONSEQUENTIAL LOSS, DAMAGE, COST OR EXPENSE OF ANY KIND 
- * WHATSOEVER RELATED TO THE SOFTWARE, HOWEVER CAUSED, EVEN IF MICROCHIP HAS 
- * BEEN ADVISED OF THE POSSIBILITY OR THE DAMAGES ARE FORESEEABLE.  TO THE 
- * FULLEST EXTENT ALLOWED BY LAW, MICROCHIP'S TOTAL LIABILITY ON ALL CLAIMS 
- * IN ANY WAY RELATED TO THIS SOFTWARE WILL NOT EXCEED THE AMOUNT OF FEES, IF 
- * ANY, THAT YOU HAVE PAID DIRECTLY TO MICROCHIP FOR THIS SOFTWARE.
- *
- * MICROCHIP PROVIDES THIS SOFTWARE CONDITIONALLY UPON YOUR ACCEPTANCE OF THESE 
- * TERMS. 
- */
+#ifndef LIE_DETECTOR_H
+#define LIE_DETECTOR_H
 
-/* 
- * File:   
- * Author: 
- * Comments:
- * Revision history: 
- */
+#include <stdint.h>
+#include <stdbool.h>
 
-// This is a guard condition so that contents of this file are not included
-// more than once.  
-#ifndef XC_HEADER_TEMPLATE_H
-#define	XC_HEADER_TEMPLATE_H
+// dsp filter settings
+#define MA_WINDOW_SIZE          8       // moving average slots (4 to 8)
+#define ALPHA_GSR               0.30f   // low-pass strength for gsr (faster)
+#define ALPHA_HR                0.30f   // low-pass strength for heart rate (faster)
+#define ALPHA_TEMP              0.20f   // low-pass strength for thermistor (smoother)
 
-#include <xc.h> // include processor files - each processor file is guarded.  
+// sensor weights (must add up to 1.0)
+#define WEIGHT_GSR              0.50f
+#define WEIGHT_HR               0.35f
+#define WEIGHT_TEMP             0.15f
 
-// TODO Insert appropriate #include <>
+// 0 to 100 score cutoffs
+#define CUTOFF_UNSURE           40.0f   // green -> yellow cutoff
+#define CUTOFF_LIE              70.0f   // yellow -> red cutoff
 
-// TODO Insert C++ class definitions if appropriate
+// latching and timing controls
+#define CONFIRM_LIMIT           4       // consecutive readings above cutoff to latch
+#define START_DELAY_MS          2000UL  // post-button delay for gsr and hr
+#define MIN_TEMP_DELAY_MS       2000UL  // lower clamp for adaptive temp delay
+#define MAX_TEMP_DELAY_MS       4500UL  // upper clamp for adaptive temp delay
 
-// TODO Insert declarations
+// baseline scaling settings
+#define SPIKE_RANGE_MULT        3.0f    // max_expected_spike = 3x baseline wiggle room
+#define BASELINE_DRIFT_ALPHA    0.05f   // gentle nudge after a calm (green) question
 
-// Comment a function and leverage automatic documentation with slash star star
-/**
-    <p><b>Function prototype:</b></p>
-  
-    <p><b>Summary:</b></p>
+// minimum spike floors so a super-flat baseline never causes divide-by-zero or twitchy scores
+// tune these after seeing live raw values from each sensor on hardware
+#define MIN_SPIKE_GSR           20.0f   // raw 10-bit adc counts
+#define MIN_SPIKE_HR            10.0f   // bpm (increase if passing raw 18-bit max30102 ir)
+#define MIN_SPIKE_TEMP          8.0f    // raw 10-bit adc counts
 
-    <p><b>Description:</b></p>
+typedef enum {
+    CHECK_UP_ONLY = 0,                  // stress pushes reading upward (gsr, hr)
+    CHECK_ABS_SHIFT = 1                 // stress causes drop or shift from baseline (temp)
+} CheckMode;
 
-    <p><b>Precondition:</b></p>
+typedef enum {
+    VERDICT_GREEN = 0,                  // truth
+    VERDICT_YELLOW = 1,                 // unsure
+    VERDICT_RED = 2                     // lie
+} LedVerdict;
 
-    <p><b>Parameters:</b></p>
+// reusable state folder for one sensor
+typedef struct {
+    // filter memory
+    float raw_buffer[MA_WINDOW_SIZE];
+    uint8_t buffer_index;
+    float last_cleaned;
+    bool filter_initialized;
+    float alpha;
 
-    <p><b>Returns:</b></p>
+    // baseline memory
+    float baseline_avg;
+    float baseline_min;
+    float baseline_max;
+    float max_expected_spike;
+    float min_spike_floor;
+    float baseline_sum;
+    uint32_t baseline_count;
 
-    <p><b>Example:</b></p>
-    <code>
- 
-    </code>
+    // live question memory
+    float question_extreme;
+    CheckMode check_mode;
+} SensorState;
 
-    <p><b>Remarks:</b></p>
- */
-// TODO Insert declarations or function prototypes (right here) to leverage 
-// live documentation
+// full polygraph controller holding all three folders, pace timing, and latch state
+typedef struct {
+    SensorState gsr_state;
+    SensorState hr_state;
+    SensorState temp_state;
 
-#ifdef	__cplusplus
-extern "C" {
-#endif /* __cplusplus */
+    // pace and timing
+    uint32_t question_start_ms;
+    uint32_t baseline_time_sum_ms;
+    uint8_t baseline_question_count;
+    uint32_t avg_question_time_ms;
+    uint32_t start_delay_ms;
+    uint32_t temp_start_delay_ms;
 
-    // TODO If C++ is being used, regular C code needs function names to have C 
-    // linkage so the functions can be used by the c code. 
+    // live scoring and latching
+    float last_final_score;
+    uint8_t yellow_confirm;
+    uint8_t red_confirm;
+    LedVerdict verdict;
+} LieDetector;
 
-#ifdef	__cplusplus
-}
-#endif /* __cplusplus */
+// core reusable helper functions (written once, kept separate)
+float clean_reading(float raw_value, SensorState *state);
+void update_peak(float cleaned_value, SensorState *state);
+float calculate_score(const SensorState *state);
 
-#endif	/* XC_HEADER_TEMPLATE_H */
+// phase 1: setup, baseline calibration, and pace learning
+void ld_init(LieDetector *ld);
+void ld_start_baseline_question(LieDetector *ld, uint32_t now_ms);
+void ld_update_baseline(LieDetector *ld, float raw_gsr, float raw_hr, float raw_temp);
+void ld_end_baseline_question(LieDetector *ld, uint32_t now_ms);
+void ld_finish_baseline(LieDetector *ld);
 
+// phase 2 & 3: polygraph question live latching and operator advance
+void ld_start_question(LieDetector *ld, uint32_t now_ms);
+LedVerdict ld_process_question(LieDetector *ld, float raw_gsr, float raw_hr, float raw_temp, uint32_t now_ms);
+void ld_finish_question(LieDetector *ld);
+
+#endif
