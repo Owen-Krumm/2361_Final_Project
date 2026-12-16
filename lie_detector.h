@@ -4,39 +4,43 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-// dsp filter settings
-#define MA_WINDOW_SIZE          8       // moving average slots (4 to 8)
-#define ALPHA_GSR               0.30f   // low-pass strength for gsr (faster)
-#define ALPHA_HR                0.30f   // low-pass strength for heart rate (faster)
-#define ALPHA_TEMP              0.20f   // low-pass strength for thermistor (smoother)
+// DSP filter settings (tuned so short GSR phasic spikes aren't flattened)
+#define MA_WINDOW_SIZE          3       // moving average slots
+#define ALPHA_GSR               0.55f   // low-pass strength for GSR (responsive)
+#define ALPHA_HR                0.40f   // low-pass strength for heart rate
+#define ALPHA_TEMP              0.25f   // low-pass strength for thermistor
 
-// sensor weights (must add up to 1.0)
-#define WEIGHT_GSR              0.50f
-#define WEIGHT_HR               0.35f
-#define WEIGHT_TEMP             0.15f
+// Sensor weights (must add up to 1.0) ? weighted toward statistically significant GSR
+#define WEIGHT_GSR              0.70f
+#define WEIGHT_HR               0.25f
+#define WEIGHT_TEMP             0.05f
 
 // 0 to 100 score cutoffs
-#define CUTOFF_UNSURE           40.0f   // green -> yellow cutoff
-#define CUTOFF_LIE              70.0f   // yellow -> red cutoff
+#define CUTOFF_UNSURE           28.0f   // green -> yellow cutoff
+#define CUTOFF_LIE              50.0f   // yellow -> red cutoff
 
-// latching and timing controls
-#define CONFIRM_LIMIT           4       // consecutive readings above cutoff to latch
-#define START_DELAY_MS          2000UL  // post-button delay for gsr and hr
-#define MIN_TEMP_DELAY_MS       2000UL  // lower clamp for adaptive temp delay
-#define MAX_TEMP_DELAY_MS       4500UL  // upper clamp for adaptive temp delay
+// Latching and timing controls
+#define CONFIRM_LIMIT           3       // consecutive readings (0.3s @ 10 Hz) to latch
+#define START_DELAY_MS          1000UL  // 1.0s post-button anchor window for GSR, HR, Temp
+#define MIN_TEMP_DELAY_MS       1500UL  // lower clamp for adaptive temp delay
+#define MAX_TEMP_DELAY_MS       3500UL  // upper clamp for adaptive temp delay
 
-// baseline scaling settings
-#define SPIKE_RANGE_MULT        3.0f    // max_expected_spike = 3x baseline wiggle room
-#define BASELINE_DRIFT_ALPHA    0.05f   // gentle nudge after a calm (green) question
+// Baseline scaling settings
+#define GSR_SPIKE_PCT           0.18f   // GSR max_expected_spike = 18% of subject's baseline_avg
+#define GSR_DEADBAND_PCT        0.05f   // GSR deadband cap = 5% of baseline_avg (min 1.0, max 4.0)
+#define SPIKE_RANGE_MULT        1.5f    // HR/Temp max_expected_spike = 1.5x baseline wiggle room
+#define BASELINE_DRIFT_ALPHA    0.05f   // gentle nudge (unused when rebaselining is off)
 
-// minimum spike floors so a super-flat baseline never causes divide-by-zero or twitchy scores
-// tune these after seeing live raw values from each sensor on hardware
-#define MIN_SPIKE_GSR           20.0f   // raw 10-bit adc counts
-#define MIN_SPIKE_HR            10.0f   // bpm (increase if passing raw 18-bit max30102 ir)
-#define MIN_SPIKE_TEMP          8.0f    // raw 10-bit adc counts
+// Min and max spike bounds so neither low-baseline nor high-baseline subjects break sensitivity
+#define MIN_SPIKE_GSR           5.0f    // raw 10-bit ADC counts from getGSR()
+#define MAX_SPIKE_GSR           30.0f
+#define MIN_SPIKE_HR            10.0f   // BPM from getBPM()
+#define MAX_SPIKE_HR            18.0f
+#define MIN_SPIKE_TEMP          0.25f   // degrees C from readThermistor()
+#define MAX_SPIKE_TEMP          0.80f
 
 typedef enum {
-    CHECK_UP_ONLY = 0,                  // stress pushes reading upward (gsr, hr)
+    CHECK_UP_ONLY = 0,                  // stress pushes reading upward (GSR, HR)
     CHECK_ABS_SHIFT = 1                 // stress causes drop or shift from baseline (temp)
 } CheckMode;
 
@@ -46,7 +50,7 @@ typedef enum {
     VERDICT_RED = 2                     // lie
 } LedVerdict;
 
-// reusable state folder for one sensor
+// Reusable state folder for one sensor
 typedef struct {
     // filter memory
     float raw_buffer[MA_WINDOW_SIZE];
@@ -69,7 +73,7 @@ typedef struct {
     CheckMode check_mode;
 } SensorState;
 
-// full polygraph controller holding all three folders, pace timing, and latch state
+// Full polygraph controller holding all three folders, pace timing, and latch state
 typedef struct {
     SensorState gsr_state;
     SensorState hr_state;
@@ -90,19 +94,19 @@ typedef struct {
     LedVerdict verdict;
 } LieDetector;
 
-// core reusable helper functions (written once, kept separate)
+// Core reusable helper functions
 float clean_reading(float raw_value, SensorState *state);
 void update_peak(float cleaned_value, SensorState *state);
 float calculate_score(const SensorState *state);
 
-// phase 1: setup, baseline calibration, and pace learning
+// Phase 1: setup, baseline calibration, and pace learning
 void ld_init(LieDetector *ld);
 void ld_start_baseline_question(LieDetector *ld, uint32_t now_ms);
 void ld_update_baseline(LieDetector *ld, float raw_gsr, float raw_hr, float raw_temp);
 void ld_end_baseline_question(LieDetector *ld, uint32_t now_ms);
 void ld_finish_baseline(LieDetector *ld);
 
-// phase 2 & 3: polygraph question live latching and operator advance
+// Phase 2 & 3: polygraph question live latching and operator advance
 void ld_start_question(LieDetector *ld, uint32_t now_ms);
 LedVerdict ld_process_question(LieDetector *ld, float raw_gsr, float raw_hr, float raw_temp, uint32_t now_ms);
 void ld_finish_question(LieDetector *ld);
