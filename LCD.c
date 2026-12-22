@@ -47,18 +47,27 @@ void lcd_init() {
 }
 
 void lcd_printStr(const char *stringStart) {
+     //   Prints the specified string to the display
+    //   inputs: how many mS to delay
+    //   return: nothing
     while (*stringStart != '\0') {
         lcd_printChar(*stringStart++);
     }
 }
 
 void lcd_setCursor(char x, char y) {
+    //   Sets the cursor to the specified x and y coordinates on the display
+    //   inputs: X and Y coordinates to set the display
+    //   return: nothing
     char payload = 0x20 * (y) + x; //0x20*(row) + (column) = 0x25 per lab background
     payload |= 0b10000000; // change db7 to 1 to edit DDRAM
     lcd_cmd(payload);
 }
 
 void lcd_printChar(char char2Send) {
+    //   Prints the specified character to the display
+    //   inputs: Character to send to the display
+    //   return: nothing
     _MI2C1IF = 0;
     I2C1CONbits.SEN = 1; // step 1 wait for SEN to fall
     while (I2C1CONbits.SEN != 0) {
@@ -97,6 +106,9 @@ void lcd_printChar(char char2Send) {
 }
 
 void lcd_cmd(char cmd2Send) {
+    //   Sends the specified command to the display
+    //   inputs: Command to send to the display
+    //   return: nothing
     _MI2C1IF = 0;
     I2C1CONbits.SEN = 1; // step 1 wait for SEN to fall
     while (I2C1CONbits.SEN != 0) {
