@@ -1,21 +1,13 @@
-#ifndef XC_HEADER_TEMPLATE_H
-#define	XC_HEADER_TEMPLATE_H
+#ifndef HEARTBEAT_SENSOR_H
+#define HEARTBEAT_SENSOR_H
 
-#include <xc.h>
-#ifdef	__cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
-void initPIC24(void);
-void i2c_write(unsigned int reg, unsigned int val);
-unsigned long i2c_read(unsigned int reg);
-unsigned long i2c_18_bit_read(unsigned int reg);
+void i2c_write(int reg, int val);
+long i2c_read(int reg);
+long i2c_18_bit_light_value_read();
+long lowPassFilter(long sample);
+int getMedianBPM(int *arr, int count);
+void resetState();
 void initMAX30102();
-unsigned int getBPM();
+int getBPM();
 
-#ifdef	__cplusplus
-}
-#endif /* __cplusplus */
-
-#endif	/* XC_HEADER_TEMPLATE_H */
-
+#endif
